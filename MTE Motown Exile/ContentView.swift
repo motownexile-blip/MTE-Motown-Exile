@@ -13,6 +13,7 @@ import WebKit
 struct ContentView: View {
     @Environment(\.openURL) private var openURL
     @State private var browserModel = BrowserViewModel(homeURL: URL(string: "https://motownexile.com")!)
+    @State private var watchModel = BrowserViewModel(homeURL: URL(string: "https://www.youtube.com/@motownexile")!)
     @State private var bookmarkStore = BookmarkStore()
     @State private var isShowingBookmarks = false
     @State private var fanMapStore = FanPinStore()
@@ -27,6 +28,11 @@ struct ContentView: View {
             browserTab
                 .tabItem {
                     Label("Read", systemImage: "newspaper")
+                }
+
+            watchTab
+                .tabItem {
+                    Label("Watch", systemImage: "play.rectangle")
                 }
 
             fansMapTab
@@ -153,6 +159,94 @@ struct ContentView: View {
                             openURL(bookmark.url)
                         }
                     )
+                }
+            }
+        }
+    }
+
+    private var watchTab: some View {
+        NavigationStack {
+            ZStack {
+                BrowserWebView(browserModel: watchModel, onExternalURL: { url in
+                    openURL(url)
+                })
+                .ignoresSafeArea(edges: .bottom)
+
+                if watchModel.isLoading {
+                    ProgressView("Loading Watch")
+                        .padding(20)
+                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .accessibilityIdentifier("watch.loading")
+                }
+
+                if let loadError = watchModel.loadError {
+                    ContentUnavailableView {
+                        Label("Can't Load Watch", systemImage: "wifi.slash")
+                    } description: {
+                        Text(loadError)
+                    } actions: {
+                        Button("Try Again") {
+                            watchModel.reload()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .accessibilityIdentifier("watch.retry")
+
+                        Button("Open in Safari") {
+                            openURL(watchModel.currentURL ?? watchModel.homeURL)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                    .padding()
+                    .background(.regularMaterial)
+                }
+            }
+            .navigationTitle("Watch")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItemGroup(placement: .bottomBar) {
+                    Button {
+                        watchModel.loadHome()
+                    } label: {
+                        Label("Home", systemImage: "house")
+                    }
+                    .accessibilityIdentifier("watch.home")
+
+                    Button {
+                        watchModel.goBack()
+                    } label: {
+                        Label("Back", systemImage: "chevron.backward")
+                    }
+                    .disabled(!watchModel.canGoBack)
+                    .accessibilityIdentifier("watch.back")
+
+                    Button {
+                        watchModel.goForward()
+                    } label: {
+                        Label("Forward", systemImage: "chevron.forward")
+                    }
+                    .disabled(!watchModel.canGoForward)
+                    .accessibilityIdentifier("watch.forward")
+
+                    Button {
+                        watchModel.reload()
+                    } label: {
+                        Label("Reload", systemImage: "arrow.clockwise")
+                    }
+                    .accessibilityIdentifier("watch.reload")
+
+                    Spacer()
+
+                    ShareLink(item: watchModel.currentURL ?? watchModel.homeURL) {
+                        Label("Share", systemImage: "square.and.arrow.up")
+                    }
+                    .accessibilityIdentifier("watch.share")
+
+                    Button {
+                        openURL(watchModel.currentURL ?? watchModel.homeURL)
+                    } label: {
+                        Label("Safari", systemImage: "safari")
+                    }
+                    .accessibilityIdentifier("watch.safari")
                 }
             }
         }
@@ -1413,9 +1507,10 @@ private enum BookmarkExtractor {
 
 private struct BrowserWebView: UIViewRepresentable {
     let browserModel: BrowserViewModel
+    var onExternalURL: ((URL) -> Void)? = nil
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(browserModel: browserModel)
+        Coordinator(browserModel: browserModel, onExternalURL: onExternalURL)
     }
 
     func makeUIView(context: Context) -> WKWebView {
@@ -1432,9 +1527,25 @@ private struct BrowserWebView: UIViewRepresentable {
 
     final class Coordinator: NSObject, WKNavigationDelegate {
         private let browserModel: BrowserViewModel
+        private let onExternalURL: ((URL) -> Void)?
 
-        init(browserModel: BrowserViewModel) {
+        init(browserModel: BrowserViewModel, onExternalURL: ((URL) -> Void)?) {
             self.browserModel = browserModel
+            self.onExternalURL = onExternalURL
+        }
+
+        func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            guard let url = navigationAction.request.url else {
+                decisionHandler(.allow)
+                return
+            }
+            let scheme = url.scheme?.lowercased() ?? ""
+            if scheme == "https" || scheme == "http" || scheme == "about" || scheme == "blob" {
+                decisionHandler(.allow)
+            } else {
+                decisionHandler(.cancel)
+                onExternalURL?(url)
+            }
         }
 
         func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
